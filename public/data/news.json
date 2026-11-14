@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-11-14",
+    "tag": "Release",
+    "title": "EVE Console 0.9.19 — Intel, Client Layouts, and Jabber, Mumble & IRC built in",
+    "summary": "Intel turns your intel channels, kills and pasted Local or d-scan into one live picture: distances in jumps, standings, gate camps worked out from kills, a new Intel tool, an Intel panel beside each client, live marks on the Universe Map, and intel alarms you can split by distance. Client Layouts (Windows for now; Mac and Linux next release) share each monitor between your EVE clients and EVE Console panels that hold any tool or control. Jabber, Mumble and IRC are now built in, with group chat, direct messages and voice kept connected by the background worker. Also new: Battle Report, rat activity and NPC capital marks on the map, a Scheduler calendar and Slack posts with charts, web store Buy listings that take only what you need, eight EVE colour themes, and a start-up about four times faster.",
+    "link": { "label": "Release notes", "href": "https://github.com/kernoeve/EveConsole/releases/tag/v0.9.19" }
+  },
+  {
     "date": "2026-11-04",
     "tag": "Release",
     "title": "EVE Console 0.9.18 — Now on macOS, Corp Structures & Mercenary Dens",
