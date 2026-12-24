@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-23",
+    "tag": "Release",
+    "title": "EVE Console 0.9.20 — Client Layouts on Linux, prices that are harder to fool & buying as ore, ice or gas",
+    "summary": "Client Layouts now works on Linux: share each monitor between your EVE clients and EVE Console panels on KDE Plasma, GNOME or Xfce (Mac is planned for 0.9.21). Prices are harder to fool: a contract price needs several contracts behind it, and Net Worth limits what it counts for items you can build. The Worklist can buy your mineral, ice and gas shortfalls as ore, ice or compressed gas, build costs can include hauling, and the Production Calculator can use what you really paid. The Windows builds are code-signed for the first time. Also fixed: several crashes in alarm sounds and voice, corporation orders counted twice in Net Worth, and shared PostgreSQL databases that kept growing and slowing down. Upgrade notes: some values will change, and every client that shares a database needs this version.",
+    "link": { "label": "Release notes", "href": "https://github.com/kernoeve/EveConsole/releases/tag/v0.9.20" }
+  },
+  {
     "date": "2026-11-14",
     "tag": "Release",
     "title": "EVE Console 0.9.19 — Intel, Client Layouts, and Jabber, Mumble & IRC built in",
