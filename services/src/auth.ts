@@ -107,8 +107,13 @@ export async function signIn(db: D1Database, who: VerifiedCharacter): Promise<Si
 
   const key = `ecs_${randomHex(32)}`;
   await db.batch([
+    // ⚠️ EVE gives a character another owner hash when it is sold, and a key never ends by itself:
+    // without this the one who sold it could go on posting under its name. Before the new hash is kept.
+    db.prepare(`DELETE FROM api_keys WHERE character_id = ?1 AND ?2 <> ''
+                AND EXISTS (SELECT 1 FROM characters WHERE character_id = ?1 AND owner_hash NOT IN ('', ?2))`)
+      .bind(who.characterId, who.ownerHash),
     db.prepare(`INSERT INTO characters (character_id, name, owner_hash, first_seen, last_sign_in) VALUES (?1, ?2, ?3, ?4, ?4)
-                ON CONFLICT (character_id) DO UPDATE SET name = ?2, owner_hash = ?3, last_sign_in = ?4`)
+                ON CONFLICT (character_id) DO UPDATE SET name = ?2, owner_hash = CASE ?3 WHEN '' THEN owner_hash ELSE ?3 END, last_sign_in = ?4`)
       .bind(who.characterId, who.name, who.ownerHash, now),
     db.prepare(`INSERT INTO api_keys (key_hash, character_id, created_at, last_used) VALUES (?1, ?2, ?3, ?3)`)
       .bind(await sha256Hex(key), who.characterId, now),

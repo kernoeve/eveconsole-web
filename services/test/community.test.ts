@@ -271,6 +271,29 @@ describe("the admin's characters", () => {
     expect((await one(15001)).online).toBe(false);
   });
 
+  it("says when a client that never tells last called, and orders by it", async () => {
+    await signedIn(15061); await signedIn(15062);
+    const left = await signedIn(15063);
+    const used = (id: number, at: string) => env.DB.prepare(`UPDATE api_keys SET last_used = ?2 WHERE character_id = ?1`).bind(id, at).run();
+    await used(15061, "2026-11-20T10:00:00.000Z");
+    await used(15062, "2026-12-01T10:00:00.000Z");
+    await send(left, "POST", "auth/sign-out");
+    await env.DB.prepare(`UPDATE characters SET last_sign_in = '2026-11-25T10:00:00.000Z' WHERE character_id BETWEEN 15061 AND 15063`).run();
+    const found = await one(15061);
+    expect([found.lastSeen, found.lastUsed, found.online]).toEqual([null, "2026-11-20T10:00:00.000Z", false]);
+    expect((await one(15063)).lastUsed).toBeNull();
+    expect(await names("q=Pilot 1506")).toEqual([15062, 15063, 15061]);
+
+    // A page at a time gives the same.
+    const seen: number[] = [];
+    for (let cursor: string | null = ""; cursor !== null;) {
+      const page: any = await (await admin("GET", `characters?q=Pilot 1506&limit=1${cursor && `&cursor=${encodeURIComponent(cursor)}`}`)).json();
+      seen.push(...page.characters.map((p: any) => p.id));
+      cursor = page.nextCursor;
+    }
+    expect(seen).toEqual([15062, 15063, 15061]);
+  });
+
   it("lists every page once, in each order", async () => {
     for (const id of [15010, 15011, 15012, 15013, 15014]) await signedIn(id);
     for (const sort of ["seen", "name", "first"]) {
