@@ -4,24 +4,22 @@
 // so nothing uploaded shares an address with anything that matters.
 
 import { Hono, type Context } from "hono";
+import { admin } from "./admin";
 import { checkToken, requireKey, signIn } from "./auth";
-import { timingSafeEqual } from "./crypto";
-import { ensureSchema, usage } from "./db";
+import { community } from "./community";
+import { endBans, purgeRemoved } from "./content";
+import { usage } from "./db";
 import { limits, type AppEnv, type Bindings } from "./env";
+import { fail, readCapped, readJson, secondsToNextUtcDay } from "./http";
 import { inspectImage } from "./image-format";
-import {
-  ban, deleteImages, fetchImage, imageUrl, listImages, ownerOf, purgeExpired, storeImage, takeDown, unban,
-  type StoredImage,
-} from "./images";
+import { deleteImages, fetchImage, imageUrl, listImages, purgeExpired, storeImage, type StoredImage } from "./images";
+import { presenceSeconds, seen } from "./presence";
 
 const app = new Hono<AppEnv>();
 
 const IMAGE_ID = /^[0-9a-f]{32}$/;
 const MAX_DELETE_IDS = 90;
 const MAX_LIST_PAGE = 200;
-
-const fail = (c: Context<AppEnv>, status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 429 | 502, error: string, message: string, extra: object = {}) =>
-  c.json({ error, message, ...extra }, status);
 
 const shown = (c: Context<AppEnv>, image: StoredImage) => ({ ...image, url: imageUrl(c.env.IMAGE_HOST, image.id, image.type) });
 
@@ -152,43 +150,19 @@ app.post("/v1/images/delete", requireKey, async (c) => {
   return c.json({ ...result, usage: await usage(c.env.DB, caller.characterId) });
 });
 
-// ── Takedowns and bans: no screen, just these ────────────────────────────────
-
-const admin = new Hono<AppEnv>();
-
-admin.use("*", async (c, next) => {
-  const expected = c.env.ADMIN_TOKEN;
-  const given = (c.req.header("Authorization") ?? "").replace(/^Bearer /, "");
-  if (!expected || !timingSafeEqual(expected, given)) return c.notFound();
-  await ensureSchema(c.env.DB);
-  await next();
-});
-
-admin.get("/images/:id", async (c) => {
-  const found = await ownerOf(c.env.DB, c.req.param("id"));
-  return found ? c.json(found) : c.notFound();
-});
-
-admin.post("/images/:id/take-down", async (c) => {
-  return (await takeDown(c.env.DB, c.env.IMAGES, c.req.param("id"))) ? c.json({ removed: true }) : c.notFound();
-});
-
-admin.post("/characters/:id/ban", async (c) => {
-  const id = Number(c.req.param("id"));
-  if (!Number.isInteger(id) || id <= 0) return fail(c, 400, "bad_request", "That is not a character id.");
-  const body = await c.req.json<{ reason?: unknown }>().catch(() => null);
-  const removed = await ban(c.env.DB, c.env.IMAGES, id, typeof body?.reason === "string" ? body.reason : "");
-  return c.json({ banned: true, imagesRemoved: removed });
-});
-
-admin.post("/characters/:id/unban", async (c) => {
-  const id = Number(c.req.param("id"));
-  if (!Number.isInteger(id) || id <= 0) return fail(c, 400, "bad_request", "That is not a character id.");
-  await unban(c.env.DB, id);
-  return c.json({ banned: false });
-});
-
 app.route("/v1/admin", admin);
+
+// ── Presence: the app saying it is running ───────────────────────────────────
+
+app.post("/v1/presence", requireKey, async (c) => {
+  const sent = await readJson(c, 1000);
+  const version = typeof sent?.version === "string" && /^[\w.+-]{1,40}$/.test(sent.version) ? sent.version : "";
+  await seen(c.env, c.get("caller").characterId, version);
+  return c.json({ nextInSeconds: presenceSeconds(c.env) });
+});
+
+// ⚠️ After every other /v1 route: this one asks for a key on all it is given.
+app.route("/v1", community);
 
 app.onError((err, c) => {
   console.error(err);
@@ -197,47 +171,13 @@ app.onError((err, c) => {
 
 app.notFound((c) => c.json({ error: "not_found", message: "Not found." }, 404));
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-/** The body, stopping as soon as it passes the limit rather than holding all of it first. */
-async function readCapped(request: Request, max: number): Promise<Uint8Array | "too_large"> {
-  if (Number(request.headers.get("Content-Length") ?? 0) > max) return "too_large";
-  if (!request.body) return new Uint8Array();
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > max) {
-      await reader.cancel();
-      return "too_large";
-    }
-    chunks.push(value);
-  }
-
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.length;
-  }
-  return bytes;
-}
-
-function secondsToNextUtcDay(): number {
-  const now = new Date();
-  return Math.ceil((Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime()) / 1000);
-}
-
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledController, env: Bindings, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil((async () => {
-      await ensureSchema(env.DB);
       await purgeExpired(env.DB, env.IMAGES);
+      await purgeRemoved(env.DB);
+      await endBans(env.DB);
     })());
   },
 };

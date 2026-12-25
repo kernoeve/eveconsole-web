@@ -6,7 +6,7 @@
 // leave a public file nothing knows about.
 
 import { randomHex } from "./crypto";
-import { dayOf, nowIso } from "./db";
+import { dayOf, decodeCursor, encodeCursor, nowIso } from "./db";
 import type { ImageInfo } from "./image-format";
 import type { Limits } from "./env";
 
@@ -80,7 +80,7 @@ export async function listImages(
   db: D1Database, characterId: number, limit: number, cursor: string | null,
 ): Promise<{ images: StoredImage[]; nextCursor: string | null }> {
   const now = nowIso();
-  const [createdAt, id] = cursor ? decodeCursor(cursor) : [null, null];
+  const [createdAt, id] = decodeCursor(cursor);
   const rows = await db.prepare(
     `SELECT id, type, size, width, height, created_at, expires_at FROM images
      WHERE character_id = ?1 AND expires_at > ?2 AND (?3 IS NULL OR (created_at, id) < (?3, ?4))
@@ -93,17 +93,6 @@ export async function listImages(
     images: page.map(toImage),
     nextCursor: rows.results.length > limit && last ? encodeCursor(last.created_at, last.id) : null,
   };
-}
-
-const encodeCursor = (createdAt: string, id: string): string => btoa(`${createdAt}|${id}`);
-
-function decodeCursor(cursor: string): [string | null, string | null] {
-  try {
-    const [createdAt, id] = atob(cursor).split("|");
-    return createdAt && id ? [createdAt, id] : [null, null];
-  } catch {
-    return [null, null];
-  }
 }
 
 /** Deletes those of the ids that are this character's. Another's image reads as not found, so the
@@ -143,15 +132,8 @@ export async function takeDown(db: D1Database, bucket: R2Bucket, id: string): Pr
   return row !== null;
 }
 
-/** Bans a character: their keys stop working and everything they uploaded goes. */
-export async function ban(db: D1Database, bucket: R2Bucket, characterId: number, reason: string): Promise<number> {
-  const now = nowIso();
-  await db.batch([
-    db.prepare(`INSERT INTO characters (character_id, name, first_seen, last_sign_in, banned_at, ban_reason) VALUES (?1, '', ?2, ?2, ?2, ?3)
-                ON CONFLICT (character_id) DO UPDATE SET banned_at = ?2, ban_reason = ?3`).bind(characterId, now, reason),
-    db.prepare(`DELETE FROM api_keys WHERE character_id = ?1`).bind(characterId),
-  ]);
-
+/** Everything a banned character uploaded, gone. */
+export async function banImages(db: D1Database, bucket: R2Bucket, characterId: number): Promise<number> {
   let removed = 0;
   for (;;) {
     const page = await db.prepare(`SELECT id FROM images WHERE character_id = ?1 LIMIT ?2`)
@@ -160,10 +142,6 @@ export async function ban(db: D1Database, bucket: R2Bucket, characterId: number,
     await removeImages(db, bucket, page.results.map((r) => r.id));
     removed += page.results.length;
   }
-}
-
-export async function unban(db: D1Database, characterId: number): Promise<void> {
-  await db.prepare(`UPDATE characters SET banned_at = NULL, ban_reason = NULL WHERE character_id = ?1`).bind(characterId).run();
 }
 
 // D1 allows about a hundred bound values in one statement, so a page stays under that.

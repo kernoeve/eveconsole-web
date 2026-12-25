@@ -1,23 +1,27 @@
 {
   "name": "eveconsole-services",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Services the EVE Console app calls on eveconsole.com: sign-in with an EVE character, and image hosting for Slack webhooks.",
+  "description": "Services the EVE Console app calls on eveconsole.com: sign-in with an EVE character, image hosting for Slack webhooks, and comments and shared documents.",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "migrate": "wrangler d1 migrations apply eveconsole-services --remote",
+    "deploy": "npm run migrate && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "contract": "node contract.mjs"
   },
   "dependencies": {
     "hono": "^4.6.0"
   },
   "devDependencies": {
+    "@cfworker/json-schema": "^4.2.0",
     "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@cloudflare/workers-types": "^5.20260918.1",
     "typescript": "^5.7.0",
     "vitest": "^4.1.0",
-    "wrangler": "^4.135.0"
+    "wrangler": "^4.135.0",
+    "yaml": "^2.9.1"
   }
 }

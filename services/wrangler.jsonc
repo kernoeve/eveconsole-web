@@ -17,7 +17,7 @@
     { "pattern": "img.eveconsole.com", "custom_domain": true }
   ],
   "vars": {
-    "SERVICE_VERSION": "0.1.0",
+    "SERVICE_VERSION": "0.2.0",
     "API_HOST": "api.eveconsole.com",
     "IMAGE_HOST": "img.eveconsole.com",
     "EVE_CLIENT_ID": "cb852ea95cbd4773b52215c3f85c3785",
@@ -26,10 +26,23 @@
     "MAX_IMAGE_BYTES": "5242880",      // 5 MB an image
     "MAX_STORED_BYTES": "104857600",   // 100 MB held at once
     "MAX_UPLOADS_PER_DAY": "50",       // a UTC day
-    "MAX_EXPIRES_IN_DAYS": "365"       // also the default
+    "MAX_EXPIRES_IN_DAYS": "365",      // also the default
+    "MAX_COMMENT_LENGTH": "2000",
+    "MAX_COMMENT_LINKS": "3",
+    "MAX_ARTICLE_LENGTH": "50000",
+    "MAX_FIT_LENGTH": "10000",
+    "MAX_LAYOUT_LENGTH": "200000",
+    "MAX_COMMENTS_PER_DAY": "50",
+    "MAX_DOCUMENTS_PER_DAY": "20",     // articles, fits and layouts together
+    "MAX_EDITS_PER_DAY": "100",
+    "MAX_REPORTS_PER_DAY": "20",
+
+    // How often a running app says so. Each is a row written, of an allowance the whole account
+    // shares: 600 is 144 a day for an app left on.
+    "PRESENCE_SECONDS": "600"
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "eveconsole-services", "database_id": "6c1aa64e-f156-4b1f-b9fa-dbbff5f1e369" }
+    { "binding": "DB", "database_name": "eveconsole-services", "database_id": "6c1aa64e-f156-4b1f-b9fa-dbbff5f1e369", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [
     { "binding": "IMAGES", "bucket_name": "eveconsole-images" }
