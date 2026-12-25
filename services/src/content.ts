@@ -163,6 +163,25 @@ export async function restoreBanned(db: D1Database, characterId: number): Promis
   return restored.meta.changes;
 }
 
+/** Puts back the posts of everybody whose ban has run its time, and forgets the ban. */
+export async function endBans(db: D1Database): Promise<number> {
+  const now = nowIso();
+  const over = await db.prepare(`SELECT character_id, banned_until FROM characters WHERE banned_until <= ?1 LIMIT 100`)
+    .bind(now).all<{ character_id: number; banned_until: string }>();
+  for (const { character_id: id, banned_until: until } of over.results) {
+    const restored = await restoreBanned(db, id);
+    await db.batch([
+      // Only the ban that was over: one made since stands.
+      db.prepare(`UPDATE characters SET banned_at = NULL, ban_reason = NULL, banned_until = NULL WHERE character_id = ?1 AND banned_until = ?2`).bind(id, until),
+      db.prepare(`INSERT INTO admin_log (at, action, character_id, detail) VALUES (?1, 'ban-ended', ?2, ?3)`).bind(now, id, `${restored} posts put back`),
+    ]);
+  }
+  return over.results.length;
+}
+
+/** SQL for "this column has these words in it", letter case aside. */
+export const holds = (column: string, words: string): string => `instr(lower(${column}), lower(${words})) > 0`;
+
 export interface Page { rows: ContentRow[]; nextCursor: string | null }
 
 function pageOf(rows: ContentRow[], limit: number): Page {
@@ -206,8 +225,9 @@ export async function listContent(db: D1Database, filter: ContentFilter, limit: 
     where.push(`t.id IN (SELECT content_id FROM content_subjects WHERE kind = ${bind(filter.subject.kind)} AND subject_id = ${bind(filter.subject.id)})`);
   if (filter.tag) where.push(`EXISTS (SELECT 1 FROM json_each(t.tags) WHERE value = ${bind(filter.tag.toLowerCase())})`);
   if (filter.text) {
-    const like = bind(`%${filter.text.replace(/[\\%_]/g, "\\$&")}%`);
-    where.push(state === "live" ? `t.title LIKE ${like} ESCAPE '\\'` : `(t.title LIKE ${like} ESCAPE '\\' OR t.body LIKE ${like} ESCAPE '\\')`);
+    // ⚠️ Not LIKE: D1 fails on a pattern over 50 bytes, which is a dozen characters of some languages.
+    const words = bind(filter.text);
+    where.push(state === "live" ? holds("t.title", words) : `(${holds("t.title", words)} OR ${holds("t.body", words)})`);
   }
   const [at, id] = decodeCursor(cursor);
   if (at) where.push(`(t.created_at, t.id) < (${bind(at)}, ${bind(id)})`);

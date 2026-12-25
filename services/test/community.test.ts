@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { env } from "cloudflare:test";
-import { editContent, findContent, purgeRemoved } from "../src/content";
+import { createExecutionContext, createScheduledController, env, waitOnExecutionContext } from "cloudflare:test";
+import worker from "../src/index";
+import { editContent, endBans, findContent, purgeRemoved } from "../src/content";
 import { ADMIN, API, bearer, call, CALLED, DESCRIBED, signedIn } from "./helpers";
 
 const RIFTER = { kind: "type", id: 587 };
@@ -292,6 +293,7 @@ describe("the admin's characters", () => {
     expect(await (await send(key, "GET", "me")).text()).not.toContain("testing");
     await signedIn(15002);
     expect((await one(15002)).note).toBe("Helped with testing");
+    expect((await one(15002)).log.map((l: any) => l.action)).toEqual(["note"]);
     expect((await admin("PUT", "characters/99999/note", { note: "x" })).status).toBe(404);
   });
 
@@ -308,11 +310,15 @@ describe("the admin's characters", () => {
     expect((await send(key, "GET", "me")).status).toBe(401);
     const began = (await one(15003)).ban.at;
 
-    await admin("POST", "characters/15003/ban", { reason: "Spam, twice" });
+    await admin("POST", "characters/15003/ban", { reason: "Spam, twice", until: null });
     expect((await one(15003)).ban).toEqual({ at: began, reason: "Spam, twice", until: null, active: true });
     expect(await names("show=banned&q=15003")).toEqual([15003]);
     expect((await admin("POST", "characters/15003/ban", { until: "2020-01-01" })).status).toBe(400);
     expect((await admin("POST", "characters/15003/ban", { until: "soon" })).status).toBe(400);
+    // One that does not say when it ends, or cannot be read, bans nobody.
+    expect((await admin("POST", "characters/15004/ban", { reason: "No end" })).status).toBe(400);
+    expect((await call(`${API}/v1/admin/characters/15004/ban`, { method: "POST", headers: ADMIN, body: "{" })).status).toBe(400);
+    expect((await one(15004)).ban).toBeNull();
 
     // Past its end, it no longer holds.
     await env.DB.prepare(`UPDATE characters SET banned_until = '2020-01-01T00:00:00.000Z' WHERE character_id = 15003`).run();
@@ -322,6 +328,64 @@ describe("the admin's characters", () => {
     expect(await (await admin("POST", "characters/15003/unban")).json()).toEqual({ banned: false, contentRestored: 1 });
     expect((await read(reader, "type:605")).comments.map((c: any) => c.body)).toEqual(["Still up"]);
     expect((await one(15003)).log.map((l: any) => l.action)).toEqual(["unban", "ban", "ban"]);
+  });
+
+  it("a ban that has run its time ends by itself, but a post decided against stays down", async () => {
+    const key = await signedIn(15020), reader = await signedIn(15021);
+    const about = { kind: "type", id: 697 };
+    const fine = await comment(key, "Fine", about), bad = await comment(key, "Not fine", about);
+    await send(reader, "POST", `content/${bad.id}/report`, { reason: "abuse", note: "" });
+    await admin("POST", "characters/15020/ban", { reason: "A week", until: new Date(Date.now() + 86_400_000).toISOString() });
+    await admin("POST", "characters/15021/ban", { reason: "For good", until: null });
+
+    expect((await one(15020)).openReports).toBe(1);   // Still to be decided, though it is down.
+    await admin("POST", `content/${bad.id}/take-down`, { reason: "Abuse" });
+    expect(await endBans(env.DB)).toBe(0);
+
+    await env.DB.prepare(`UPDATE characters SET banned_until = '2020-01-01T00:00:00.000Z' WHERE character_id = 15020`).run();
+    const daily = createExecutionContext();
+    await worker.scheduled(createScheduledController(), env, daily);
+    await waitOnExecutionContext(daily);
+    expect((await one(15020)).ban).toBeNull();
+    expect((await one(15020)).log[0]).toMatchObject({ action: "ban-ended", detail: "1 posts put back" });
+    expect((await one(15021)).ban.active).toBe(true);
+    expect((await read(await signedIn(15022), "type:697")).comments.map((c: any) => c.id)).toEqual([fine.id]);
+    expect((await findContent(env.DB, bad.id))?.removed_by).toBe("admin");
+  });
+
+  it("searches for more than a few words, in any language", async () => {
+    const key = await signedIn(15023);
+    const long = "Руководство по добыче руды в опасных системах для новичков";
+    expect((await send(key, "POST", "documents", article({ title: long }))).status).toBe(201);
+    const found = await (await send(key, "GET", `documents?q=${encodeURIComponent(long)}`)).json<any>();
+    expect(found.documents.map((d: any) => d.title)).toEqual([long]);
+    expect((await (await send(key, "GET", "documents?q=100%25_")).json<any>()).documents).toEqual([]);
+    expect((await (await admin("GET", `content?q=${encodeURIComponent(long)}`)).json<any>()).content).toHaveLength(1);
+    expect(await names(`q=${"x".repeat(80)}`)).toEqual([]);
+  });
+
+  it("lists characters either way round, one without a name among them, and pages through the log", async () => {
+    for (const id of [15031, 15032]) await signedIn(id);
+    await admin("POST", "characters/15030/ban", { reason: "Before ever signing in", until: null });
+    const all = async (more: string) => {
+      const got: number[] = [];
+      let cursor = "";
+      do {
+        const page = await (await admin("GET", `characters?limit=1${more}${cursor}`)).json<any>();
+        got.push(...page.characters.map((x: any) => x.id));
+        cursor = page.nextCursor ? `&cursor=${encodeURIComponent(page.nextCursor)}` : "";
+      } while (cursor && got.length < 500);
+      return got;
+    };
+    const up = await all("&sort=name&order=asc"), down = await all("&sort=name&order=desc");
+    expect(new Set(up).size).toBe(up.length);
+    expect(up[0]).toBe(15030);
+    expect(down).toEqual([...up].reverse());
+
+    const first = await (await admin("GET", "log?limit=2")).json<any>();
+    const next = await (await admin("GET", `log?limit=2&before=${first.nextBefore}`)).json<any>();
+    expect(next.log[0].id).toBeLessThan(first.log[1].id);
+    expect((await (await admin("GET", "log?limit=500")).json<any>()).nextBefore).toBeNull();
   });
 
   it("finds content by its text and state, and sums the service up", async () => {

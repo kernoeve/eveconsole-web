@@ -10,13 +10,14 @@ export const dayOf = (iso: string): string => iso.slice(0, 10);
 export const isoIn = (ms: number): string => new Date(Date.now() + ms).toISOString();
 
 /** Where the next page starts: the last row's time and id. */
-export const encodeCursor = (at: string, id: string | number): string => btoa(`${at}|${id}`);
+export const encodeCursor = (at: string, id: string | number): string => btoa(`${encodeURIComponent(at)}|${id}`);
 
 export function decodeCursor(cursor: string | null | undefined): [string | null, string | null] {
   if (!cursor) return [null, null];
   try {
     const [at, id] = atob(cursor).split("|");
-    return at && id ? [at, id] : [null, null];
+    // An empty first half counts: a character banned before ever signing in has no name to sort by.
+    return id ? [decodeURIComponent(at), id] : [null, null];
   } catch {
     return [null, null];
   }

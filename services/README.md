@@ -102,10 +102,10 @@ These need `Authorization: Bearer <ADMIN_TOKEN>`. Without it they answer as if t
 | Call | What it does |
 |---|---|
 | `GET /v1/admin/stats` | Totals: characters, online, banned, waiting reports, posts, images |
-| `GET /v1/admin/characters?q=&show=&sort=&cursor=` | Who has signed in. `show` is `online`, `banned`, `noted` or `reported`; `sort` is `seen`, `name` or `first` |
+| `GET /v1/admin/characters?q=&show=&sort=&cursor=` | Who has signed in. `show` is `online`, `banned`, `noted` or `reported`; `sort` is `seen`, `name` or `first`, and `order` `asc` or `desc` |
 | `GET /v1/admin/characters/{id}` | One character, with their images and what was decided about them |
 | `PUT /v1/admin/characters/{id}/note` `{"note": "…"}` | Keeps a note. The character is never sent it |
-| `POST /v1/admin/characters/{id}/ban` `{"reason": "…", "until": "…"}` | Ends their keys, takes down their posts, deletes their images and refuses new sign-ins, for good or until a time. Again on a banned character changes the reason and the end |
+| `POST /v1/admin/characters/{id}/ban` `{"reason": "…", "until": "…"}` | Ends their keys, takes down their posts, deletes their images and refuses new sign-ins, until a time or, with `null`, for good. When the time is up the posts come back within the day. Again on a banned character changes the reason and the end |
 | `POST /v1/admin/characters/{id}/unban` | Lifts the ban and puts the posts back. The images are gone |
 | `GET /v1/admin/reports` | What is waiting for a decision, the longest wait first |
 | `GET /v1/admin/content?type=&state=&author=&q=&cursor=` | Everything posted. `state` is `live`, `removed` or `all` |
@@ -114,7 +114,7 @@ These need `Authorization: Bearer <ADMIN_TOKEN>`. Without it they answer as if t
 | `POST /v1/admin/content/{id}/take-down` `{"reason": "…"}` | Removes it and upholds its reports |
 | `POST /v1/admin/content/{id}/restore` | Puts back what an admin or a ban removed |
 | `GET /v1/admin/images/{id}`, `POST …/take-down` | Who uploaded an image, and removing it |
-| `GET /v1/admin/log` | Every admin action, newest first |
+| `GET /v1/admin/log?before=` | Every admin action, newest first; `nextBefore` is where the next page starts |
 
 ## Setting it up
 

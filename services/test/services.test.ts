@@ -432,7 +432,7 @@ describe("admin", () => {
     const key = await signedIn(6003);
     const up = await (await upload(key, png())).json<any>();
 
-    const r = await call(`${API}/v1/admin/characters/6003/ban`, { method: "POST", headers: ADMIN, body: JSON.stringify({ reason: "test" }) });
+    const r = await call(`${API}/v1/admin/characters/6003/ban`, { method: "POST", headers: ADMIN, body: JSON.stringify({ reason: "test", until: null }) });
     expect(await r.json<any>()).toEqual({ banned: true, until: null, imagesRemoved: 1, contentRemoved: 0 });
 
     expect((await call(`${API}/v1/me`, { headers: bearer(key) })).status).toBe(401);

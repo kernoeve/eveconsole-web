@@ -9,7 +9,8 @@
     "migrate": "wrangler d1 migrations apply eveconsole-services --remote",
     "deploy": "npm run migrate && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "contract": "node contract.mjs"
   },
   "dependencies": {
     "hono": "^4.6.0"

@@ -3,7 +3,7 @@
 
 import { Hono } from "hono";
 import { timingSafeEqual } from "./crypto";
-import { findContent, listContent, removeAllOf, removeContent, restoreBanned, restoreContent, type ContentRow, type ContentType } from "./content";
+import { findContent, holds, listContent, removeAllOf, removeContent, restoreBanned, restoreContent, type ContentRow, type ContentType } from "./content";
 import { decodeCursor, encodeCursor, nowIso, usage } from "./db";
 import type { AppEnv, Bindings } from "./env";
 import { fail, pageSize, readJson } from "./http";
@@ -76,7 +76,7 @@ admin.get("/characters", async (c) => {
   const where: string[] = ["1 = 1"];
 
   const q = c.req.query("q")?.trim();
-  if (q) where.push(/^\d+$/.test(q) ? `c.character_id = ${bind(Number(q))}` : `c.name LIKE ${bind(`%${q.replace(/[\\%_]/g, "\\$&")}%`)} ESCAPE '\\'`);
+  if (q) where.push(/^\d+$/.test(q) ? `c.character_id = ${bind(Number(q))}` : holds("c.name", bind(q)));
 
   switch (c.req.query("show")) {
     case "online": where.push(`c.last_seen > ${bind(onlineSince(c.env))} AND EXISTS (SELECT 1 FROM api_keys k WHERE k.character_id = c.character_id)`); break;
@@ -87,9 +87,11 @@ admin.get("/characters", async (c) => {
 
   // Last heard from: the app running, or failing that the last sign-in.
   const sort = c.req.query("sort") === "name" ? "c.name COLLATE NOCASE" : c.req.query("sort") === "first" ? "c.first_seen" : "COALESCE(c.last_seen, c.last_sign_in)";
-  const down = c.req.query("sort") !== "name";
+  // Names from A, times from the latest, unless asked for the other way round.
+  const order = c.req.query("order");
+  const down = order === "asc" || order === "desc" ? order === "desc" : c.req.query("sort") !== "name";
   const [at, id] = decodeCursor(c.req.query("cursor"));
-  if (at) where.push(`(${sort}, c.character_id) ${down ? "<" : ">"} (${bind(at)}, ${bind(Number(id))})`);
+  if (at !== null) where.push(`(${sort}, c.character_id) ${down ? "<" : ">"} (${bind(at)}, ${bind(Number(id))})`);
 
   const limit = pageSize(c.req.query("limit"), 100, 200);
   const rows = await c.env.DB.prepare(
@@ -134,6 +136,7 @@ admin.put("/characters/:id/note", async (c) => {
   const saved = await c.env.DB.prepare(`UPDATE characters SET note = ?2, note_at = ?3 WHERE character_id = ?1`)
     .bind(id, text(sent.note, 10_000), nowIso()).run();
   if (saved.meta.changes === 0) return c.notFound();
+  await log(c.env.DB, "note", id, null);
   return c.json(await oneCharacter(c.env, id));
 });
 
@@ -141,15 +144,18 @@ admin.put("/characters/:id/note", async (c) => {
  * Bans a character, or changes the ban they have: reason and end. Their keys stop working, what they
  * posted is taken down, and their images are deleted.
  *
- * ⚠️ Lifting a ban puts the posts back. The images are gone for good, and so are the keys.
+ * ⚠️ Lifting a ban puts the posts back, and so does its end, within the day. The images are gone for
+ * good, and so are the keys. Reports stay open: a post decided against stays down after the ban.
  */
 admin.post("/characters/:id/ban", async (c) => {
   const id = characterId(c.req.param("id"));
   if (!id) return fail(c, 400, "bad_request", "That is not a character id.");
-  const sent = await readJson(c, 10_000) ?? {};
+  // ⚠️ The end is always said, null meaning for good: a body cut short must not ban for ever.
+  const sent = await readJson(c, 10_000);
+  if (!sent || sent.until === undefined) return fail(c, 400, "bad_request", "Send reason, and until: a time, or null for good.");
   const reason = text(sent.reason, 1000);
   let until: string | null = null;
-  if (sent.until !== undefined && sent.until !== null) {
+  if (sent.until !== null) {
     const at = typeof sent.until === "string" ? Date.parse(sent.until) : NaN;
     if (!(at > Date.now())) return fail(c, 400, "bad_request", "until must be a time still to come.");
     until = new Date(at).toISOString();
@@ -241,8 +247,9 @@ admin.post("/content/:id/take-down", async (c) => {
   if (!row) return c.notFound();
   const reason = text((await readJson(c, 10_000))?.reason, 1000);
   const removed = await removeContent(c.env.DB, row.id, "admin", reason);
-  // Its author may have got there first. It still counts as decided against, and is then kept.
-  if (!removed && row.removed_by === "author")
+  // Its author or a ban may have got there first. It still counts as decided against: it is then
+  // kept, and stays down when the ban ends.
+  if (!removed && row.removed_by !== "admin")
     await c.env.DB.prepare(`UPDATE content SET removed_by = 'admin', removed_reason = ?2 WHERE id = ?1`).bind(row.id, reason).run();
   const closed = await decideReports(c.env.DB, row.id, "upheld");
   await log(c.env.DB, "take-down", row.character_id, row.id, reason);
@@ -292,9 +299,11 @@ admin.get("/stats", async (c) => {
 });
 
 admin.get("/log", async (c) => {
+  const limit = pageSize(c.req.query("limit"), 100, 500), before = characterId(c.req.query("before") ?? "") ?? Number.MAX_SAFE_INTEGER;
   const rows = await c.env.DB.prepare(
     `SELECT l.id, l.at, l.action, l.character_id AS characterId, c.name AS characterName, l.content_id AS contentId, l.detail
-     FROM admin_log l LEFT JOIN characters c ON c.character_id = l.character_id ORDER BY l.id DESC LIMIT ?1`,
-  ).bind(pageSize(c.req.query("limit"), 100, 500)).all();
-  return c.json({ log: rows.results });
+     FROM admin_log l LEFT JOIN characters c ON c.character_id = l.character_id WHERE l.id < ?2 ORDER BY l.id DESC LIMIT ?1`,
+  ).bind(limit + 1, before).all<{ id: number }>();
+  const page = rows.results.slice(0, limit);
+  return c.json({ log: page, nextBefore: rows.results.length > limit ? page[page.length - 1].id : null });
 });

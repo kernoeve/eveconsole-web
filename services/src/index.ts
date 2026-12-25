@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { admin } from "./admin";
 import { checkToken, requireKey, signIn } from "./auth";
 import { community } from "./community";
-import { purgeRemoved } from "./content";
+import { endBans, purgeRemoved } from "./content";
 import { usage } from "./db";
 import { limits, type AppEnv, type Bindings } from "./env";
 import { fail, readCapped, readJson, secondsToNextUtcDay } from "./http";
@@ -177,6 +177,7 @@ export default {
     ctx.waitUntil((async () => {
       await purgeExpired(env.DB, env.IMAGES);
       await purgeRemoved(env.DB);
+      await endBans(env.DB);
     })());
   },
 };
