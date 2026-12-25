@@ -5,7 +5,7 @@ import { editContent, endBans, findContent, purgeRemoved } from "../src/content"
 import { ADMIN, API, bearer, call, CALLED, DESCRIBED, signedIn } from "./helpers";
 
 const RIFTER = { kind: "type", id: 587 };
-const JITA = { kind: "system", id: 30000142 };
+const SYSTEM = { kind: "system", id: 30000142 };
 
 const send = (key: string, method: string, path: string, body?: unknown) =>
   call(`${API}/v1/${path}`, { method, headers: bearer(key), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -19,7 +19,7 @@ const comment = async (key: string, body: string, subject: object = RIFTER) => {
 };
 const read = async (key: string, subject = "type:587", more = "") => (await send(key, "GET", `comments?subject=${subject}${more}`)).json<any>();
 const refusal = async (r: Response) => [r.status, (await r.json<any>()).error];
-const article = (over: object = {}) => ({ type: "article", title: "Mining", body: "# Rocks\n\nShoot them.", tags: ["Mining"], subjects: [RIFTER, JITA], ...over });
+const article = (over: object = {}) => ({ type: "article", title: "Mining", body: "# Rocks\n\nShoot them.", tags: ["Mining"], subjects: [RIFTER, SYSTEM], ...over });
 
 describe("comments", () => {
   it("one character's comment is there for another, newest first, and marked as whose it is", async () => {
@@ -57,12 +57,12 @@ describe("comments", () => {
 
   it("refuses an empty, an overlong and a link-filled comment, and drops what cannot be seen", async () => {
     const key = await signedIn(11004);
-    const post = (body: unknown) => send(key, "POST", "comments", { subject: JITA, body });
+    const post = (body: unknown) => send(key, "POST", "comments", { subject: SYSTEM, body });
     expect(await refusal(await post(" \n\u200e\u202e".replace("\u200e", "")))).toEqual([400, "empty"]);
     expect(await refusal(await post(undefined))).toEqual([400, "bad_request"]);
     expect(await refusal(await post("x".repeat(2001)))).toEqual([400, "too_long"]);
     expect(await refusal(await post("http://a https://b http://c HTTPS://d"))).toEqual([400, "too_many_links"]);
-    expect((await comment(key, "a\u202eb\u0000c\u2066d\te", JITA)).body).toBe("abcd\te");
+    expect((await comment(key, "a\u202eb\u0000c\u2066d\te", SYSTEM)).body).toBe("abcd\te");
   });
 
   it("only its author can change or remove it, and an edit keeps what was there", async () => {
@@ -97,9 +97,9 @@ describe("comments", () => {
 
   it("stops at the day's limit, and a refused comment does not use it up", async () => {
     const key = await signedIn(11007);
-    await send(key, "POST", "comments", { subject: JITA, body: "" });
+    await send(key, "POST", "comments", { subject: SYSTEM, body: "" });
     for (let i = 0; i < 6; i++) await comment(key, `Number ${i}`, { kind: "constellation", id: 20000020 });
-    const over = await send(key, "POST", "comments", { subject: JITA, body: "One more" });
+    const over = await send(key, "POST", "comments", { subject: SYSTEM, body: "One more" });
     expect(Number(over.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(await refusal(over)).toEqual([429, "daily_limit"]);
   });
@@ -109,15 +109,15 @@ describe("documents", () => {
   it("is shared, listed without its text, read, changed from the version it was read at, and removed", async () => {
     const a = await signedIn(12001), b = await signedIn(12002);
     const made = await (await send(a, "POST", "documents", article())).json<any>();
-    expect([made.version, made.tags, made.subjects, made.mine]).toEqual([1, ["mining"], [RIFTER, JITA], true]);
+    expect([made.version, made.tags, made.subjects, made.mine]).toEqual([1, ["mining"], [RIFTER, SYSTEM], true]);
 
     const listed = (await (await send(b, "GET", "documents?type=article&subject=system:30000142&tag=MINING&q=mini")).json<any>()).documents;
     expect(listed.map((d: any) => [d.id, d.body, d.excerpt.slice(0, 7)])).toEqual([[made.id, undefined, "# Rocks"]]);
     expect((await (await send(b, "GET", `documents/${made.id}`)).json<any>()).body).toBe("# Rocks\n\nShoot them.");
 
     expect((await send(b, "PUT", `documents/${made.id}`, { ...article(), version: 1 })).status).toBe(404);
-    const changed = await (await send(a, "PUT", `documents/${made.id}`, { title: "Ice", body: "Cold.", subjects: [JITA], version: 1 })).json<any>();
-    expect([changed.title, changed.version, changed.subjects, changed.tags]).toEqual(["Ice", 2, [JITA], []]);
+    const changed = await (await send(a, "PUT", `documents/${made.id}`, { title: "Ice", body: "Cold.", subjects: [SYSTEM], version: 1 })).json<any>();
+    expect([changed.title, changed.version, changed.subjects, changed.tags]).toEqual(["Ice", 2, [SYSTEM], []]);
     expect(await refusal(await send(a, "PUT", `documents/${made.id}`, { ...article(), version: 1 }))).toEqual([409, "changed"]);
     expect((await (await send(b, "GET", "documents?subject=type:587&author=12001")).json<any>()).documents).toEqual([]);
 
