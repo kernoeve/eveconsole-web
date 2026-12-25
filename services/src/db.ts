@@ -1,55 +1,26 @@
-// The schema, and the figures every answer about a character's images is built from.
+// Times, page cursors, and the figures every answer about a character's images is built from. The
+// tables themselves are in migrations/.
 //
 // ⚠️ D1 meters rows WRITTEN per account per day, and the store sites on the same account share the
-// allowance. An upload writes three rows and everything else here writes as little as it can: a
-// key's last-used time at most once a day, and nothing at all on a read.
-
-let schemaReady = false;
-
-export async function ensureSchema(db: D1Database): Promise<void> {
-  if (schemaReady) return;
-  await db.batch([
-    db.prepare(`CREATE TABLE IF NOT EXISTS characters (
-      character_id INTEGER PRIMARY KEY,
-      name         TEXT NOT NULL,
-      owner_hash   TEXT NOT NULL DEFAULT '',
-      first_seen   TEXT NOT NULL,
-      last_sign_in TEXT NOT NULL,
-      banned_at    TEXT,
-      ban_reason   TEXT
-    )`),
-    // Only the key's hash is kept: a copy of this table signs nobody in.
-    db.prepare(`CREATE TABLE IF NOT EXISTS api_keys (
-      key_hash     TEXT PRIMARY KEY,
-      character_id INTEGER NOT NULL,
-      created_at   TEXT NOT NULL,
-      last_used    TEXT NOT NULL
-    )`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS api_keys_character ON api_keys (character_id, created_at)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS images (
-      id           TEXT PRIMARY KEY,
-      character_id INTEGER NOT NULL,
-      type         TEXT NOT NULL,
-      size         INTEGER NOT NULL,
-      width        INTEGER NOT NULL,
-      height       INTEGER NOT NULL,
-      created_at   TEXT NOT NULL,
-      expires_at   TEXT NOT NULL
-    )`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS images_owner ON images (character_id, created_at, id)`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS images_expiry ON images (expires_at)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS upload_days (
-      character_id INTEGER NOT NULL,
-      day          TEXT NOT NULL,
-      count        INTEGER NOT NULL,
-      PRIMARY KEY (character_id, day)
-    )`),
-  ]);
-  schemaReady = true;
-}
+// allowance. Everything here writes as little as it can: a key's last-used time at most once a day,
+// when a character was last seen at most once per presence interval, and nothing at all on a read.
 
 export const nowIso = (): string => new Date().toISOString();
 export const dayOf = (iso: string): string => iso.slice(0, 10);
+export const isoIn = (ms: number): string => new Date(Date.now() + ms).toISOString();
+
+/** Where the next page starts: the last row's time and id. */
+export const encodeCursor = (at: string, id: string | number): string => btoa(`${at}|${id}`);
+
+export function decodeCursor(cursor: string | null | undefined): [string | null, string | null] {
+  if (!cursor) return [null, null];
+  try {
+    const [at, id] = atob(cursor).split("|");
+    return at && id ? [at, id] : [null, null];
+  } catch {
+    return [null, null];
+  }
+}
 
 export interface Usage {
   storedBytes: number;
@@ -70,4 +41,14 @@ export async function usage(db: D1Database, characterId: number, now = nowIso())
     activeImages: held.results[0]?.images ?? 0,
     uploadsToday: today.results[0]?.count ?? 0,
   };
+}
+
+/** Counts one more of something today, or says the day's limit is reached. One conditional
+ *  statement, so two at once cannot both slip past. */
+export async function countToday(db: D1Database, characterId: number, what: string, most: number): Promise<boolean> {
+  const counted = await db.prepare(
+    `INSERT INTO post_days (character_id, day, what, count) SELECT ?1, ?2, ?3, 1 WHERE ?4 > 0
+     ON CONFLICT (character_id, day, what) DO UPDATE SET count = count + 1 WHERE count < ?4`,
+  ).bind(characterId, dayOf(nowIso()), what, most).run();
+  return counted.meta.changes > 0;
 }

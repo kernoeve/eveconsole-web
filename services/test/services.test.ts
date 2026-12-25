@@ -1,60 +1,9 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import worker, { app } from "../src/index";
-import { ensureSchema } from "../src/db";
+import worker from "../src/index";
 import { inspectImage } from "../src/image-format";
 import { purgeExpired } from "../src/images";
-
-const API = "https://api.test";
-const IMG = "https://img.test";
-const ADMIN = { Authorization: "Bearer test-admin-token-do-not-use" };
-
-// ── A real signature, checked the real way: only the fetch of EVE's keys is faked ──
-
-let rsa: CryptoKeyPair;
-let es: CryptoKeyPair;
-let wrong: CryptoKeyPair;
-
-const b64 = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const b64b = (b: ArrayBuffer) => b64(String.fromCharCode(...new Uint8Array(b)));
-
-async function jwt(claims: object, opts: { kid?: string; alg?: "RS256" | "ES256"; signer?: CryptoKey } = {}): Promise<string> {
-  const alg = opts.alg ?? "RS256";
-  const head = b64(JSON.stringify({ alg, kid: opts.kid ?? (alg === "RS256" ? "rsa-key" : "ec-key"), typ: "JWT" }));
-  const body = b64(JSON.stringify(claims));
-  const data = new TextEncoder().encode(`${head}.${body}`);
-  const key = opts.signer ?? (alg === "RS256" ? rsa.privateKey : es.privateKey);
-  const sig = alg === "RS256"
-    ? await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, data)
-    : await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, data);
-  return `${head}.${body}.${b64b(sig)}`;
-}
-
-const claimsFor = (id: number, over: object = {}) => ({
-  sub: `CHARACTER:EVE:${id}`,
-  name: `Pilot ${id}`,
-  owner: `owner-${id}`,
-  iss: "https://login.eveonline.com",
-  aud: ["test-client", "EVE Online"],
-  exp: Math.floor(Date.now() / 1000) + 600,
-  ...over,
-});
-
-beforeAll(async () => {
-  rsa = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
-  es = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
-  wrong = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
-  const rsaJwk = await crypto.subtle.exportKey("jwk", rsa.publicKey) as JsonWebKey;
-  const esJwk = await crypto.subtle.exportKey("jwk", es.publicKey) as JsonWebKey;
-
-  const real = globalThis.fetch;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url === "https://login.eveonline.com/oauth/jwks")
-      return Response.json({ keys: [{ ...rsaJwk, kid: "rsa-key", alg: "RS256" }, { ...esJwk, kid: "ec-key", alg: "ES256" }] });
-    return real(input, init);
-  });
-});
+import { ADMIN, API, b64, bearer, call, claimsFor, IMG, jwt, signedIn, signInStatus, wrong } from "./helpers";
 
 // ── Pictures ──────────────────────────────────────────────────────────────────
 
@@ -83,23 +32,9 @@ function jpeg(width = 640, height = 480): Uint8Array {
   ]);
 }
 
-// ── Calls ─────────────────────────────────────────────────────────────────────
-
-const call = (url: string, init: RequestInit = {}) => app.request(url, init, env);
-
-async function signedIn(id: number): Promise<string> {
-  const r = await call(`${API}/v1/auth/eve`, { method: "POST", body: JSON.stringify({ accessToken: await jwt(claimsFor(id)) }) });
-  expect(r.status).toBe(200);
-  return (await r.json<{ key: string }>()).key;
-}
-
-const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
-
 const upload = (key: string, body: BodyInit, query = "") =>
   call(`${API}/v1/images${query}`, { method: "POST", headers: bearer(key), body });
 
-const signInStatus = async (token: string) =>
-  (await call(`${API}/v1/auth/eve`, { method: "POST", body: JSON.stringify({ accessToken: token }) })).status;
 
 // ── Sign-in ───────────────────────────────────────────────────────────────────
 
@@ -379,7 +314,6 @@ describe("list and delete", () => {
   });
 
   it("a full page of ids can be deleted at once", async () => {
-    await ensureSchema(env.DB);
     const key = await signedIn(3006);
     const now = new Date().toISOString();
     const later = new Date(Date.now() + 86_400_000).toISOString();
@@ -434,7 +368,6 @@ describe("expiry", () => {
   });
 
   it("the purge works through more than one page", async () => {
-    await ensureSchema(env.DB);
     const past = new Date(Date.now() - 1000).toISOString();
     const ids = Array.from({ length: 200 }, (_, i) => `e${i.toString(16).padStart(31, "0")}`);
     await env.DB.batch(ids.map((id) => env.DB.prepare(
@@ -500,7 +433,7 @@ describe("admin", () => {
     const up = await (await upload(key, png())).json<any>();
 
     const r = await call(`${API}/v1/admin/characters/6003/ban`, { method: "POST", headers: ADMIN, body: JSON.stringify({ reason: "test" }) });
-    expect(await r.json<any>()).toEqual({ banned: true, imagesRemoved: 1 });
+    expect(await r.json<any>()).toEqual({ banned: true, until: null, imagesRemoved: 1, contentRemoved: 0 });
 
     expect((await call(`${API}/v1/me`, { headers: bearer(key) })).status).toBe(401);
     expect((await call(up.url)).status).toBe(404);
