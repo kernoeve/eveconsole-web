@@ -92,6 +92,19 @@ describe("sign-in", () => {
     expect((await call(`${API}/v1/me`, { headers: bearer("ecs_wrong") })).status).toBe(401);
   });
 
+  it("a character with a new owner leaves the old owner's keys behind", async () => {
+    const as = async (owner?: string) => (await (await call(`${API}/v1/auth/eve`, { method: "POST",
+      body: JSON.stringify({ accessToken: await jwt(claimsFor(1090, { owner })) }) })).json<{ key: string }>()).key;
+    const works = async (key: string) => (await call(`${API}/v1/me`, { headers: bearer(key) })).status;
+
+    const other = await signedIn(1091), pc = await as("seller"), laptop = await as("seller");
+    const unsaid = await as(undefined);                 // EVE left the owner out: no reason to end any, or to forget who it was
+    expect([await works(pc), await works(laptop), await works(unsaid)]).toEqual([200, 200, 200]);
+
+    const buyer = await as("buyer");
+    expect([await works(pc), await works(laptop), await works(unsaid), await works(buyer), await works(other)]).toEqual([401, 401, 401, 200, 200]);
+  });
+
   it("sign-out ends that key and no other, and the images stay", async () => {
     const a = await signedIn(1007);
     const b = await signedIn(1007);

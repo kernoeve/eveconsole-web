@@ -15,7 +15,7 @@ Signing in is optional in the app, and the services are unavailable until it is 
 
 1. The app runs the EVE sign-in itself, with PKCE, using an EVE application that has no scopes.
 2. It sends the access token to `POST /v1/auth/eve`. The token is checked against EVE's published keys and thrown away. A token issued to another application, or one carrying scopes, is refused.
-3. The answer holds a key. It stands for that character until signed out, and only its hash is stored here.
+3. The answer holds a key. It stands for that character until signed out, and only its hash is stored here. It has no end date. When a character has changed hands, the new owner's first sign-in ends every key the old one had.
 
 Every other call sends `Authorization: Bearer <key>`.
 

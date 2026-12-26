@@ -34,14 +34,18 @@ const characterId = (raw: string): number | null => (/^[1-9]\d{0,14}$/.test(raw)
 // ── Characters ───────────────────────────────────────────────────────────────
 
 interface CharacterRow {
-  character_id: number; name: string; first_seen: string; last_sign_in: string; last_seen: string | null; app_version: string | null;
+  character_id: number; name: string; first_seen: string; last_sign_in: string; last_seen: string | null; last_used: string | null; app_version: string | null;
   banned_at: string | null; ban_reason: string | null; banned_until: string | null; note: string | null; note_at: string | null;
   signed_in: number; comments: number; documents: number; removed: number; open_reports: number;
 }
 
+/** The day a client last called, kept for every version of the app; the time is that day's first call. */
+const LAST_USED = `(SELECT MAX(k.last_used) FROM api_keys k WHERE k.character_id = c.character_id)`;
+
 const CHARACTER = `SELECT c.character_id, c.name, c.first_seen, c.last_sign_in, c.last_seen, c.app_version,
     c.banned_at, c.ban_reason, c.banned_until, c.note, c.note_at,
     EXISTS (SELECT 1 FROM api_keys k WHERE k.character_id = c.character_id) AS signed_in,
+    ${LAST_USED} AS last_used,
     (SELECT COUNT(*) FROM content t WHERE t.character_id = c.character_id AND t.type = 'comment' AND t.removed_at IS NULL) AS comments,
     (SELECT COUNT(*) FROM content t WHERE t.character_id = c.character_id AND t.type <> 'comment' AND t.removed_at IS NULL) AS documents,
     (SELECT COUNT(*) FROM content t WHERE t.character_id = c.character_id AND t.removed_by IN ('admin', 'ban')) AS removed,
@@ -58,6 +62,7 @@ const shownCharacter = (r: CharacterRow, online: string) => ({
   firstSeen: r.first_seen,
   lastSignIn: r.last_sign_in,
   lastSeen: r.last_seen,
+  lastUsed: r.last_used,
   online: r.last_seen !== null && r.last_seen > online && r.signed_in === 1,
   signedIn: r.signed_in === 1,
   appVersion: r.app_version,
@@ -85,8 +90,8 @@ admin.get("/characters", async (c) => {
     case "reported": where.push(`EXISTS (SELECT 1 FROM reports r JOIN content t ON t.id = r.content_id WHERE t.character_id = c.character_id AND r.state = 'open')`); break;
   }
 
-  // Last heard from: the app running, or failing that the last sign-in.
-  const sort = c.req.query("sort") === "name" ? "c.name COLLATE NOCASE" : c.req.query("sort") === "first" ? "c.first_seen" : "COALESCE(c.last_seen, c.last_sign_in)";
+  // Last heard from: the app running, or failing that its last call, or the last sign-in.
+  const sort = c.req.query("sort") === "name" ? "c.name COLLATE NOCASE" : c.req.query("sort") === "first" ? "c.first_seen" : `COALESCE(c.last_seen, ${LAST_USED}, c.last_sign_in)`;
   // Names from A, times from the latest, unless asked for the other way round.
   const order = c.req.query("order");
   const down = order === "asc" || order === "desc" ? order === "desc" : c.req.query("sort") !== "name";
@@ -99,7 +104,7 @@ admin.get("/characters", async (c) => {
   ).bind(...values).all<CharacterRow>();
 
   const page = rows.results.slice(0, limit), last = page[page.length - 1];
-  const key = (r: CharacterRow) => c.req.query("sort") === "name" ? r.name : c.req.query("sort") === "first" ? r.first_seen : r.last_seen ?? r.last_sign_in;
+  const key = (r: CharacterRow) => c.req.query("sort") === "name" ? r.name : c.req.query("sort") === "first" ? r.first_seen : r.last_seen ?? r.last_used ?? r.last_sign_in;
   const online = onlineSince(c.env);
   return c.json({
     characters: page.map((r) => shownCharacter(r, online)),
